@@ -99,6 +99,15 @@ table{border-collapse:collapse;width:100%}td,th{padding:.4em .6em;border-bottom:
 .pz .o{width:1.9em;height:1.9em;border-radius:50%;background:#0005;display:grid;place-items:center;font-weight:800;flex:none}
 .pz.sel{border-color:var(--acc)}.pz.sel .o{background:var(--acc);color:#06241f}
 .foot{display:flex;justify-content:space-between;font-weight:700;background:var(--panel);border-radius:12px;padding:.6em .9em}
+#pv{position:fixed;inset:0;background:#070b18f5;z-index:50;display:flex;flex-direction:column;padding:1em 1.4em;gap:1em;overflow:auto}
+.pvbody{display:flex;gap:1.5em;align-items:flex-start;justify-content:center;flex-wrap:wrap}
+.pvcol{flex:1 1 520px;min-width:0;max-width:1000px}
+.pvlabel{font-size:.8em;color:var(--mute);text-transform:uppercase;letter-spacing:.05em;margin-bottom:.4em}
+#pvfit{border:1px solid var(--line);border-radius:12px;overflow:hidden;background:var(--bg)}
+#pvfit .stage{width:1280px;height:720px;min-height:0;transform-origin:0 0}
+#pvfit .media img,#pvfit .media video{max-height:300px}
+.phone{width:340px;height:640px;border:8px solid #000;border-radius:28px;overflow:auto;background:var(--bg)}
+.phone .play{min-height:100%}
 </style>
 </head>
 <body>
@@ -324,7 +333,7 @@ function openEditor(quiz, media) { E = {quiz, media, sel: 0, t: null}; edRender(
 const curQ = () => E.quiz.questions[E.sel];
 function edRender() {
   const q = curQ();
-  view(`<header class="bar"><button data-act="edBack">← Quizzes</button><input class="title" data-in="edTitle" value="${esc(E.quiz.title)}" placeholder="Quiz title"><span id="saveState" class="muted">Saved</span><button class="primary" data-act="edHost">▶ Host live</button></header>
+  view(`<header class="bar"><button data-act="edBack">← Quizzes</button><input class="title" data-in="edTitle" value="${esc(E.quiz.title)}" placeholder="Quiz title"><span id="saveState" class="muted">Saved</span><button data-act="edPreview">👁 Preview</button><button class="primary" data-act="edHost">▶ Host live</button></header>
   <div class="edBody"><aside>${E.quiz.questions.map((x, i) => `<div class="qitem ${i === E.sel ? 'on' : ''}" data-act="edSel" data-i="${i}"><b>${i + 1}</b><span class="qt">${TYPES[x.type].n}</span>${validate(x) ? `<span class="bad" title="${esc(validate(x))}">!</span>` : '<span></span>'}<span class="qx" id="qx${i}">${esc(x.text.slice(0, 70)) || '<i class="muted">No text yet</i>'}</span></div>`).join('')}
     <div class="row" style="margin-top:.8em"><select id="addType" class="grow">${Object.entries(TYPES).map(([k, t]) => `<option value="${k}">${t.n}</option>`).join('')}</select><button class="primary" data-act="edAdd">+ Add</button></div></aside>
   <main>${q ? edQuestion(q) : '<div class="card center muted">Add a question to get started.</div>'}</main></div>`);
@@ -340,7 +349,7 @@ function edQuestion(q) {
   <div class="field"><label>Question — for equations wrap LaTeX in dollar signs, e.g. <code>$E = mc^2$</code> or <code>$\\frac{1}{2}mv^2$</code></label><textarea data-in="qText" placeholder="Type your question">${esc(q.text)}</textarea><div id="qprev" class="pq" style="margin-top:.5em;${/\$|\\\(/.test(q.text) ? '' : 'display:none'}">${rich(q.text)}</div></div>
   <div class="field"><label>Image or video</label>${edMedia(q)}</div>
   <div class="field"><label>${q.type === 'slide' ? 'Answers' : T.d}</label>${edAnswers(q)}</div>
-  <div class="row"><button class="sm" data-act="edMove" data-d="-1">↑ Move up</button><button class="sm" data-act="edMove" data-d="1">↓ Move down</button><button class="sm" data-act="edDup">Duplicate</button><span class="grow"></span><button class="sm danger" data-act="edDel">Delete question</button></div></div>`;
+  <div class="row"><button class="sm" data-act="edMove" data-d="-1">↑ Move up</button><button class="sm" data-act="edMove" data-d="1">↓ Move down</button><button class="sm" data-act="edDup">Duplicate</button><button class="sm" data-act="edPreview">👁 Preview this question</button><span class="grow"></span><button class="sm danger" data-act="edDel">Delete question</button></div></div>`;
 }
 function edMedia(q) {
   const m = q.media;
@@ -398,8 +407,23 @@ document.addEventListener('paste', e => { if (!E) return; const f = [...(e.clipb
 document.addEventListener('dragover', e => { if (E) { e.preventDefault(); $('#drop')?.classList.add('over'); } });
 document.addEventListener('dragleave', () => $('#drop')?.classList.remove('over'));
 document.addEventListener('drop', e => { if (!E) return; e.preventDefault(); $('#drop')?.classList.remove('over'); const f = [...(e.dataTransfer?.files || [])].find(f => f.type.startsWith('image/')); if (f) edImage(f).catch(fail); else toast('Only image files can be dropped. For video, paste a YouTube link.'); });
-A.edBack = async () => { await edSave(); dash(); };
-A.edHost = async () => { await edSave(); const {quiz, media} = E; if (canHost(quiz)) { E = null; hostStart(quiz, media); } else edRender(); };
+A.edPreview = () => {
+  const q = curQ(); if (!q) return; A.pvClose();
+  const P = prep(q), m = P.media, strip = h => h.replace(/ data-(act|in)="[^"]*"/g, '');
+  const pub = {type: P.type, time: P.time, mult: P.mult, dev: true, text: P.text, opts: P.opts || null, items: P.items || null, sl: P.sl || null, imgUrl: m?.kind === 'img' ? (E.media[m.mid] || '') : m?.kind === 'imgurl' ? m.url : ''};
+  const hd = `<div class="top"><div class="muted"><b style="color:var(--ink)">Question ${E.sel + 1}</b> of ${E.quiz.questions.length} · ${TYPES[P.type].n}${P.mult === 2 ? ' · double points' : ''}</div></div>`;
+  const d = document.createElement('div'); d.id = 'pv';
+  d.innerHTML = `<div class="row"><h2 class="grow" style="margin:0">Preview — question ${E.sel + 1}</h2>${validate(q) ? `<span style="color:var(--warn)">⚠ ${esc(validate(q))}</span>` : ''}<span class="muted">Buttons are switched off in the preview</span><button class="primary" data-act="pvClose">✕ Close preview</button></div>
+    <div class="pvbody"><div class="pvcol"><div class="pvlabel">Projector screen</div><div id="pvfit"><div class="stage">${strip(stageHTML(P, E.media, hd))}</div></div></div>
+    <div><div class="pvlabel">Student phone</div><div class="phone"><div class="play">${strip(P.type === 'slide' ? big('👀', 'Look at the screen') : qBody(pub))}<div class="foot"><span>Student name</span><span>0 pts</span></div></div></div></div></div>`;
+  document.body.append(d); math(d); pvFit();
+};
+function pvFit() { const box = $('#pvfit'); if (!box) return; const k = box.clientWidth / 1280; $('.stage', box).style.transform = `scale(${k})`; box.style.height = 720 * k + 'px'; }
+A.pvClose = () => $('#pv')?.remove();
+addEventListener('resize', pvFit);
+addEventListener('keydown', e => { if (e.key === 'Escape') A.pvClose(); });
+A.edBack = async () => { A.pvClose(); await edSave(); dash(); };
+A.edHost = async () => { A.pvClose(); await edSave(); const {quiz, media} = E; if (canHost(quiz)) { E = null; hostStart(quiz, media); } else edRender(); };
 function canHost(quiz) {
   if (!quiz.questions?.length) { toast('Add at least one question first.'); return false; }
   const i = quiz.questions.findIndex(validate);
@@ -415,7 +439,7 @@ function prep(q) {
   if (q.type === 'tf') { P.opts = ['True', 'False']; P.correct = [q.tf ? 0 : 1]; }
   if (q.type === 'type') P.accept = q.accept.map(s => s.trim()).filter(Boolean);
   if (q.type === 'slider') P.sl = {min: +q.sl.min, max: +q.sl.max, step: +q.sl.step, correct: +q.sl.correct, tol: Math.abs(+q.sl.tol || 0), unit: q.sl.unit || ''};
-  if (q.type === 'puzzle') { const items = q.items.map(s => s.trim()).filter(Boolean); let perm; do { perm = items.map((_, i) => i).sort(() => Math.random() - .5); } while (perm.every((v, i) => v === i));
+  if (q.type === 'puzzle') { const items = q.items.map(s => s.trim()).filter(Boolean); let perm; do { perm = items.map((_, i) => i).sort(() => Math.random() - .5); } while (items.length > 1 && perm.every((v, i) => v === i));
     P.orig = items; P.items = perm.map(i => items[i]); P.order = items.map((_, i) => perm.indexOf(i)); }
   return P;
 }
@@ -480,6 +504,14 @@ function tiles(P, counts) {
   const max = counts ? Math.max(1, ...counts) : 1;
   return `<div class="tiles">${P.opts.map((t, i) => `<div class="tile ${counts && P.type !== 'poll' && !P.correct.includes(i) ? 'dim' : ''}" style="background:${PAL[i]}">${counts ? `<span class="fill" style="width:${counts[i] / max * 100}%"></span>` : ''}<span class="lt">${L[i]}</span><span>${rich(t)}</span>${counts ? `<span class="n">${P.type !== 'poll' && P.correct.includes(i) ? '✓ ' : ''}${counts[i]}</span>` : ''}</div>`).join('')}</div>`;
 }
+function stageHTML(P, store, hd) {
+  const m = P.media;
+  const hint = {type: 'Type your answer on your device', slider: `Choose a value from ${P.sl?.min} to ${P.sl?.max} ${esc(P.sl?.unit || '')}`, cloud: 'Type a word on your device', open: 'Type your response on your device', multi: 'Select all the correct answers', puzzle: 'Tap the items in the correct order'}[P.type];
+  if (P.type === 'slide') return `${hd}<div class="qtext">${rich(P.text)}</div><div class="media">${mediaHTML(m, store)}</div><div class="center"><button class="primary" style="font-size:1.3rem" data-act="next">Next ▶</button></div>`;
+  return `${hd}<div class="qtext">${rich(P.text)}</div>
+    <div class="row" style="flex:1;min-height:0;flex-wrap:nowrap"><div class="tm" id="tm">${P.time}</div><div class="media grow">${mediaHTML(m, store)}</div><div class="cnt"><b id="ac">0</b>answers<br><button class="sm" style="margin-top:.5em" data-act="endQ">Skip ▶</button></div></div>
+    ${P.opts ? tiles(P) : ''}${P.type === 'puzzle' ? `<div class="tiles">${P.items.map((t, j) => `<div class="tile" style="background:${PAL[j]}">${rich(t)}</div>`).join('')}</div>` : ''}${hint ? `<p class="center muted" style="margin:0;font-size:1.2rem">${hint}</p>` : ''}`;
+}
 async function startQuestion(i) {
   const P = G.P = prep(G.quiz.questions[i]); G.qi = i; G.phase = 'question'; G.answers = {}; G.ending = false;
   const m = P.media, pub = {type: P.type, time: P.time, mult: P.mult, dev: G.dev, text: G.dev ? P.text : '', opts: P.opts ? (G.dev ? P.opts : P.opts.map(() => '')) : null, items: P.items || null,
@@ -487,11 +519,8 @@ async function startQuestion(i) {
   if (pub.img) await DB.set(`games/${G.pin}/media/${i}`, {gid: G.gid, data: G.media[m.mid]}).catch(e => { console.warn(e); pub.img = false; });
   await push({q: pub});
   G.unA?.(); G.unA = null;
-  const hint = {type: 'Type your answer on your device', slider: `Choose a value from ${P.sl?.min} to ${P.sl?.max} ${esc(P.sl?.unit || '')}`, cloud: 'Type a word on your device', open: 'Type your response on your device', multi: 'Select all the correct answers', puzzle: 'Tap the items in the correct order'}[P.type];
-  if (P.type === 'slide') return view(`<div class="stage">${head()}<div class="qtext">${rich(P.text)}</div><div class="media">${mediaHTML(m, G.media)}</div><div class="center"><button class="primary" style="font-size:1.3rem" data-act="next">Next ▶</button></div></div>`);
-  view(`<div class="stage">${head()}<div class="qtext">${rich(P.text)}</div>
-    <div class="row" style="flex:1;min-height:0;flex-wrap:nowrap"><div class="tm" id="tm">${P.time}</div><div class="media grow">${mediaHTML(m, G.media)}</div><div class="cnt"><b id="ac">0</b>answers<br><button class="sm" style="margin-top:.5em" data-act="endQ">Skip ▶</button></div></div>
-    ${P.opts ? tiles(P) : ''}${P.type === 'puzzle' ? `<div class="tiles">${P.items.map((t, j) => `<div class="tile" style="background:${PAL[j]}">${rich(t)}</div>`).join('')}</div>` : ''}${hint ? `<p class="center muted" style="margin:0;font-size:1.2rem">${hint}</p>` : ''}</div>`);
+  view(`<div class="stage">${stageHTML(P, G.media, head())}</div>`);
+  if (P.type === 'slide') return;
   G.endsAt = Date.now() + P.time * 1000;
   ticker = setInterval(() => { const left = Math.ceil((G.endsAt - Date.now()) / 1000); const t = $('#tm'); if (t) t.textContent = Math.max(0, left); if (left <= 0) endQuestion(); }, 200);
   G.unA = DB.watchList(`games/${G.pin}/answers`, ['q', i], list => {
@@ -628,7 +657,7 @@ async function onState(s) {
   }
 }
 const ord = n => { const t = ['th', 'st', 'nd', 'rd'], v = n % 100; return n + (t[(v - 20) % 10] || t[v] || t[0]); };
-function renderQ(q) {
+function qBody(q) {
   const top = `<div class="pbar"><i></i></div>${q.dev && q.text ? `<div class="pq">${rich(q.text)}</div>` : ''}<div id="pimg">${q.imgUrl ? `<img class="pimg" src="${esc(q.imgUrl)}" referrerpolicy="no-referrer" alt="">` : ''}</div>`;
   const submit = `<button class="primary" style="font-size:1.3rem;padding:.8em" data-act="pSubmit">Submit</button>`;
   let body = '';
@@ -638,8 +667,9 @@ function renderQ(q) {
   else if (q.type === 'slider') { const mid = q.sl.min + Math.round((q.sl.max - q.sl.min) / 2 / q.sl.step) * q.sl.step;
     body = `<div class="big"><h1 id="sv" style="font-size:3rem">${+mid.toFixed(6)} ${esc(q.sl.unit)}</h1><input id="pa" type="range" min="${q.sl.min}" max="${q.sl.max}" step="${q.sl.step}" value="${mid}" data-in="pSlide" style="width:100%"><div class="row" style="width:100%;justify-content:space-between"><span>${q.sl.min}</span><span>${q.sl.max}</span></div></div>${submit}`; }
   else if (q.type === 'puzzle') body = `<p class="center muted" style="margin:0">Tap the items in the correct order</p><div style="flex:1" id="pz">${q.items.map((t, i) => `<button class="pz" data-act="pOrder" data-i="${i}"><span class="o"></span><span>${rich(t)}</span></button>`).join('')}</div><div class="row"><button data-act="pReset">Reset</button><span class="grow"></span></div>${submit}`;
-  view(pFrame(top + body)); $('#pa')?.focus?.();
+  return top + body;
 }
+function renderQ(q) { view(pFrame(qBody(q))); $('#pa')?.focus?.(); }
 I.pSlide = el => { $('#sv').textContent = (+(+el.value).toFixed(6)) + ' ' + (PL.s.q.sl.unit || ''); };
 A.pChoose = el => send(+el.dataset.i);
 A.pToggle = el => { const i = +el.dataset.i; PL.pick = PL.pick.includes(i) ? PL.pick.filter(x => x !== i) : [...PL.pick, i]; el.classList.toggle('sel'); };
