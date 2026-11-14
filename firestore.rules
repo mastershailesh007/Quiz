@@ -1,0 +1,50 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Who may create and host quizzes.
+    // To restrict hosting to yourself, replace the body with e.g.
+    //   return request.auth != null && request.auth.token.email in ['you@gmail.com'];
+    function isTeacher() {
+      return request.auth != null;
+    }
+    function isHost(pin) {
+      return request.auth != null &&
+        get(/databases/$(database)/documents/games/$(pin)).data.hostUid == request.auth.uid;
+    }
+
+    // A teacher's own quizzes and their images (answers are stored here, so private).
+    match /users/{uid}/{document=**} {
+      allow read, write: if isTeacher() && request.auth.uid == uid;
+    }
+
+    // A live game. Students are not signed in.
+    match /games/{pin} {
+      allow read: if true;
+      allow create: if isTeacher() && request.resource.data.hostUid == request.auth.uid;
+      allow update, delete: if request.auth != null && resource.data.hostUid == request.auth.uid;
+
+      match /players/{pid} {
+        allow read: if true;
+        allow create, update: if request.resource.data.keys().hasOnly(['name', 'gid', 'at'])
+          && request.resource.data.name is string
+          && request.resource.data.name.size() <= 20;
+        allow delete: if isHost(pin);
+      }
+      // Answers: students can submit once and cannot read or change them.
+      match /answers/{aid} {
+        allow create: if request.resource.data.keys().hasOnly(['q', 'p', 'gid', 'v', 'ms'])
+          && aid == string(request.resource.data.q) + '_' + request.resource.data.p;
+        allow read, delete: if isHost(pin);
+      }
+      match /results/{q} {
+        allow read: if true;
+        allow write: if isHost(pin);
+      }
+      match /media/{q} {
+        allow read: if true;
+        allow write: if isHost(pin);
+      }
+    }
+  }
+}
