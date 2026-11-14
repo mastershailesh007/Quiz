@@ -108,6 +108,12 @@ table{border-collapse:collapse;width:100%}td,th{padding:.4em .6em;border-bottom:
 #pvfit .media img,#pvfit .media video{max-height:300px}
 .phone{width:340px;height:640px;border:8px solid #000;border-radius:28px;overflow:auto;background:var(--bg)}
 .phone .play{min-height:100%}
+.play .lb div{font-size:1.1rem;padding:.55em .8em}
+.lb .me,.podium .me{outline:3px solid #ffd54a;animation:glow .9s ease-in-out infinite alternate;position:relative}
+@keyframes glow{from{box-shadow:0 0 3px #ffd54a}to{box-shadow:0 0 24px 5px #ffd54a}}
+.lb .gap{justify-content:center;background:none;padding:0;color:var(--mute)}
+.play .podium{gap:.5em;margin:1em 0 .8em}.play .podium>div{min-width:0;flex:1;padding:.5em .3em;font-size:.95rem;overflow-wrap:anywhere}
+.play .podium>.p1{height:10.5em}.play .podium>.p2{height:8.5em}.play .podium>.p3{height:7em}
 </style>
 </head>
 <body>
@@ -128,6 +134,8 @@ const clean = o => JSON.parse(JSON.stringify(o));
 const PAL = ['#e4572e','#2f7de1','#d99400','#16a085','#8e5bd9','#d6457a'];
 const L = 'ABCDEF';
 const sleep = ms => new Promise(r => setTimeout(r, ms));
+// Read through the live connection, but fall back to plain HTTPS if it is slow or stuck.
+const safeGet = path => Promise.race([DB.get(path), new Promise((_, no) => setTimeout(() => no(new Error('timeout')), 2500))]).catch(() => DB.rget(path));
 
 function math(el) {
   if (window.renderMathInElement) try {
@@ -169,6 +177,8 @@ function localBackend() {
     watch(p, cb) { const u = add(docL, p, cb); setTimeout(() => cb(read(p))); return u; },
     watchList(col, where, cb) { const fn = () => cb(listNow(col).filter(x => !where || x[where[0]] === where[1])); const u = add(colL, col, fn); setTimeout(fn); return u; },
     onAuth(cb) { cb({uid: 'local', name: 'Demo mode'}); },
+    async rget(p) { return read(p); },
+    async rcreate(p, d) { if (!read(p)) { localStorage.setItem(P + p, JSON.stringify(d)); fire(p); } },
   };
 }
 
@@ -177,6 +187,12 @@ async function fireBackend() {
   const [{initializeApp}, fs] = await Promise.all([import(base + 'firebase-app.js'), import(base + 'firebase-firestore.js')]);
   const fapp = initializeApp(CFG), db = fs.getFirestore(fapp);
   const dref = p => fs.doc(db, p), cref = p => fs.collection(db, p);
+  // Plain-HTTPS fallback (Firestore REST API), used when a phone's live connection stalls.
+  const dec = v => 'stringValue' in v ? v.stringValue : 'integerValue' in v ? +v.integerValue : 'doubleValue' in v ? v.doubleValue : 'booleanValue' in v ? v.booleanValue : 'arrayValue' in v ? (v.arrayValue.values || []).map(dec) : 'mapValue' in v ? decF(v.mapValue.fields) : null;
+  const decF = f => Object.fromEntries(Object.entries(f || {}).map(([k, v]) => [k, dec(v)]));
+  const enc = v => v === null || v === undefined ? {nullValue: null} : Array.isArray(v) ? {arrayValue: {values: v.map(enc)}} : typeof v === 'number' ? (Number.isInteger(v) ? {integerValue: String(v)} : {doubleValue: v}) : typeof v === 'boolean' ? {booleanValue: v} : typeof v === 'object' ? {mapValue: {fields: encF(v)}} : {stringValue: String(v)};
+  const encF = o => Object.fromEntries(Object.entries(o).map(([k, v]) => [k, enc(v)]));
+  const rest = `https://firestore.googleapis.com/v1/projects/${CFG.projectId}/databases/(default)/documents/`;
   let au;
   const auth = () => au || (au = import(base + 'firebase-auth.js').then(m => ({m, a: m.getAuth(fapp)})));
   return {
@@ -187,6 +203,8 @@ async function fireBackend() {
     watch(p, cb) { return fs.onSnapshot(dref(p), s => cb(s.exists() ? s.data() : null), e => console.warn(e)); },
     watchList(col, where, cb) { const q = where ? fs.query(cref(col), fs.where(where[0], '==', where[1])) : cref(col);
       return fs.onSnapshot(q, s => cb(s.docs.map(d => ({id: d.id, ...d.data()}))), e => { console.warn(e); toast('Database permission error — check your Firestore rules.', 8000); }); },
+    async rget(p) { const r = await fetch(rest + p + '?key=' + CFG.apiKey, {cache: 'no-store'}); if (r.status === 404) return null; if (!r.ok) throw new Error('REST ' + r.status); return decF((await r.json()).fields); },
+    async rcreate(p, d) { const i = p.lastIndexOf('/'); const r = await fetch(rest + p.slice(0, i) + '?documentId=' + encodeURIComponent(p.slice(i + 1)) + '&key=' + CFG.apiKey, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({fields: encF(d)})}); if (!r.ok && r.status !== 409) throw new Error('REST ' + r.status); },
     async onAuth(cb) { const {m, a} = await auth(); m.onAuthStateChanged(a, u => cb(u ? {uid: u.uid, name: u.displayName || u.email} : null)); },
     async google() { const {m, a} = await auth(); await m.signInWithPopup(a, new m.GoogleAuthProvider()); },
     async email(e, p, create) { const {m, a} = await auth(); await (create ? m.createUserWithEmailAndPassword(a, e, p) : m.signInWithEmailAndPassword(a, e, p)); },
@@ -456,7 +474,7 @@ function judge(P, v) { // returns fraction correct 0..1
 }
 const active = () => Object.keys(G.players).filter(p => !G.kicked.includes(p));
 function ranking() { return active().map(p => ({pid: p, name: G.players[p].name, total: G.totals[p] || 0})).sort((a, b) => b.total - a.total || a.name.localeCompare(b.name)); }
-function saveHost() { localStorage.setItem('lbl_host', JSON.stringify({uid: U.uid, pin: G.pin, gid: G.gid, quizId: G.quiz.id, qi: G.qi, phase: G.phase, totals: G.totals, streaks: G.streaks, hist: G.hist, kicked: G.kicked, dev: G.dev, ls: G.ls, at: Date.now()})); }
+function saveHost() { localStorage.setItem('lbl_host', JSON.stringify({uid: U.uid, pin: G.pin, gid: G.gid, quizId: G.quiz.id, qi: G.qi, phase: G.phase, totals: G.totals, streaks: G.streaks, hist: G.hist, kicked: G.kicked, dev: G.dev, ls: G.ls, P: G.P || null, qs: G.qs || 0, endsAt: G.endsAt || 0, at: Date.now()})); }
 async function push(extra = {}) {
   G.state = clean({hostUid: U.uid, gid: G.gid, title: G.quiz.title || 'Quiz', phase: G.phase, qi: G.qi, total: G.quiz.questions.length, kicked: G.kicked, ls: G.ls, ts: Date.now(), ...extra});
   saveHost(); await DB.set('games/' + G.pin, G.state);
@@ -475,9 +493,9 @@ async function hostStart(quiz, media) {
 }
 A.resume = async () => {
   const s = JSON.parse(localStorage.getItem('lbl_host')), quiz = clean(QZ.find(q => q.id === s.quizId));
-  G = {pin: s.pin, gid: s.gid, quiz, media: await loadMedia(quiz.id), qi: s.qi, phase: s.phase, players: {}, totals: s.totals, streaks: s.streaks, hist: s.hist, kicked: s.kicked, answers: {}, dev: s.dev, ls: s.ls};
+  G = {pin: s.pin, gid: s.gid, quiz, media: await loadMedia(quiz.id), qi: s.qi, phase: s.phase, players: {}, totals: s.totals, streaks: s.streaks, hist: s.hist, kicked: s.kicked, answers: {}, dev: s.dev, ls: s.ls, P: s.P, qs: s.qs, endsAt: s.endsAt};
   watchPlayers(); await sleep(600);
-  if (s.phase === 'lobby') { await push(); lobby(); } else if (s.phase === 'question') startQuestion(s.qi); else if (s.phase === 'end') endGame(); else showScores();
+  if (s.phase === 'lobby') { await push(); lobby(); } else if (s.phase === 'question') startQuestion(s.qi, true); else if (s.phase === 'end') endGame(); else showScores();
 };
 function lobby() {
   const url = joinUrl(G.pin); let qr = '';
@@ -512,16 +530,18 @@ function stageHTML(P, store, hd) {
     <div class="row" style="flex:1;min-height:0;flex-wrap:nowrap"><div class="tm" id="tm">${P.time}</div><div class="media grow">${mediaHTML(m, store)}</div><div class="cnt"><b id="ac">0</b>answers<br><button class="sm" style="margin-top:.5em" data-act="endQ">Skip ▶</button></div></div>
     ${P.opts ? tiles(P) : ''}${P.type === 'puzzle' ? `<div class="tiles">${P.items.map((t, j) => `<div class="tile" style="background:${PAL[j]}">${rich(t)}</div>`).join('')}</div>` : ''}${hint ? `<p class="center muted" style="margin:0;font-size:1.2rem">${hint}</p>` : ''}`;
 }
-async function startQuestion(i) {
-  const P = G.P = prep(G.quiz.questions[i]); G.qi = i; G.phase = 'question'; G.answers = {}; G.ending = false;
+async function startQuestion(i, resume) {
+  resume = !!(resume && G.P && G.qs);
+  const P = G.P = resume ? G.P : prep(G.quiz.questions[i]); G.qi = i; G.phase = 'question'; G.answers = {}; G.ending = false;
   const m = P.media, pub = {type: P.type, time: P.time, mult: P.mult, dev: G.dev, text: G.dev ? P.text : '', opts: P.opts ? (G.dev ? P.opts : P.opts.map(() => '')) : null, items: P.items || null,
     sl: P.sl ? {min: P.sl.min, max: P.sl.max, step: P.sl.step, unit: P.sl.unit} : null, img: !!(G.dev && m?.kind === 'img' && G.media[m.mid]), imgUrl: G.dev && m?.kind === 'imgurl' ? m.url : ''};
   if (pub.img) await DB.set(`games/${G.pin}/media/${i}`, {gid: G.gid, data: G.media[m.mid]}).catch(e => { console.warn(e); pub.img = false; });
-  await push({q: pub});
+  if (!resume) G.qs = Date.now();
+  await push({q: pub, qs: G.qs});
   G.unA?.(); G.unA = null;
   view(`<div class="stage">${stageHTML(P, G.media, head())}</div>`);
   if (P.type === 'slide') return;
-  G.endsAt = Date.now() + P.time * 1000;
+  G.endsAt = resume ? Math.max(G.endsAt || 0, Date.now() + 5000) : G.qs + P.time * 1000; saveHost();
   ticker = setInterval(() => { const left = Math.ceil((G.endsAt - Date.now()) / 1000); const t = $('#tm'); if (t) t.textContent = Math.max(0, left); if (left <= 0) endQuestion(); }, 200);
   G.unA = DB.watchList(`games/${G.pin}/answers`, ['q', i], list => {
     if (G.qi !== i || G.phase !== 'question') return;
@@ -566,11 +586,11 @@ A.next = () => {
   startQuestion(G.qi + 1);
 };
 async function showScores() {
-  G.phase = 'scores'; if (!G.P) G.P = prep(G.quiz.questions[Math.max(0, G.qi)]); await push();
+  G.phase = 'scores'; if (!G.P) G.P = prep(G.quiz.questions[Math.max(0, G.qi)]); await push({top: ranking().slice(0, 5).map(x => ({pid: x.pid, name: x.name, total: x.total}))});
   view(`<div class="stage">${head(`<button class="primary" style="font-size:1.2rem" data-act="next">Next ▶</button>`)}<h1 class="center">Scoreboard</h1><div class="lb">${ranking().slice(0, 5).map((x, k) => `<div><span>${k + 1}. ${esc(x.name)}${G.streaks[x.pid] >= 3 ? ' 🔥' : ''}</span><span>${x.total}</span></div>`).join('')}</div></div>`);
 }
 async function endGame() {
-  G.phase = 'end'; const R = ranking(); await push({top: R.slice(0, 3).map(x => ({name: x.name, total: x.total}))});
+  G.phase = 'end'; const R = ranking(); await push({top: R.slice(0, 10).map(x => ({pid: x.pid, name: x.name, total: x.total}))});
   const pod = k => R[k] ? `<div class="p${k + 1}"><span style="font-size:2.4rem">${['🥇', '🥈', '🥉'][k]}</span>${esc(R[k].name)}<span style="font-weight:400">${R[k].total}</span></div>` : '';
   const nQ = G.quiz.questions.filter(q => TYPES[q.type].scored).length;
   view(`<div class="stage"><div class="top"><div class="logo" style="font-size:1.3rem">${esc(G.quiz.title || 'Quiz')} — final results</div><div class="row"><button data-act="csv">⬇ Download results (CSV)</button><button class="primary" data-act="close">Close game</button></div></div>
@@ -613,31 +633,53 @@ A.joinName = async () => { const name = $('#nm').value.trim().replace(/\s+/g, ' 
 A.rejoin = () => { PL = {...PL.re}; playStart(); };
 function playStart() {
   const s = {pin: PL.pin, gid: PL.gid, pid: PL.pid, name: PL.name}; sessionStorage.setItem('lbl_s', JSON.stringify(s)); localStorage.setItem('lbl_last', JSON.stringify(s));
-  PL.shown = ''; PL.res = null; PL.un = DB.watch('games/' + PL.pin, s => onState(s).catch(fail));
+  PL.shown = ''; PL.res = null; PL.off = +sessionStorage.getItem('lbl_off_' + PL.gid) || Infinity; PL.lastSnap = PL.lastPoll = Date.now();
+  PL.un = DB.watch('games/' + PL.pin, s => onState(s).catch(fail));
+  PL.wd = setInterval(watchdog, 1000); wake();
 }
+// Safety net: if the live connection goes quiet when an update is due, ask the server directly.
+function watchdog() {
+  const s = PL?.s; if (!s || s.phase === 'end') return;
+  const now = Date.now(), flaky = now < (PL.flakyUntil || 0); let every = flaky ? 3000 : s.phase === 'lobby' ? 12000 : 8000;
+  if (s.phase === 'question' && s.q?.type !== 'slide') {
+    if (!localStorage.getItem('lbl_a_' + s.gid + ':' + s.qi) && now < (PL.tEnd || 0)) return; // still answering: nothing is due
+    if (now > (PL.tEnd || 0) + 2500) every = 3000; // the result is overdue
+  }
+  if (now - PL.lastPoll < every || now - PL.lastSnap < every) return;
+  resync();
+}
+function resync() { if (!PL?.un) return; PL.lastPoll = Date.now(); const me = PL; DB.rget('games/' + PL.pin).then(s => { if (PL === me) return onState(s, true); }).catch(() => {}); }
+async function wake() { try { if (PL?.un && navigator.wakeLock && document.visibilityState === 'visible') await navigator.wakeLock.request('screen'); } catch (e) {} }
+document.addEventListener('visibilitychange', () => { if (PL?.un && document.visibilityState === 'visible') { wake(); resync(); } });
+addEventListener('online', resync);
 function pFrame(inner, cls = '') { return `<div class="play">${inner}<div class="foot"><span>${esc(PL.name)}</span><span>${PL.res ? PL.res.t + ' pts' : ''}</span></div></div>`; }
 const big = (em, h, sub = '', cls = '') => `<div class="big ${cls}"><div class="em">${em}</div><h1>${h}</h1><div>${sub}</div></div>`;
-function leave(msg) { PL.un?.(); sessionStorage.removeItem('lbl_s'); const pin = PL.pin; PL = null; view(`<div class="play">${big('👋', msg)}<button class="primary" data-act="again">Join another game</button></div>`); }
+function leave(msg) { PL.un?.(); clearInterval(PL.wd); sessionStorage.removeItem('lbl_s'); const pin = PL.pin; PL = null; view(`<div class="play">${big('👋', msg)}<button class="primary" data-act="again">Join another game</button></div>`); }
 A.again = () => joinView();
 async function getRes(s, qi) {
   if (qi < 0) return null; if (PL.resQi === qi && PL.res) return PL.res;
-  for (let k = 0; k < 4; k++) { const d = await DB.get(`games/${PL.pin}/results/${qi}`); if (d && d.gid === s.gid) { PL.resQi = qi; PL.resN = d.n; return PL.res = d.r[PL.pid] || {c: 0, p: 0, t: 0, k: d.n, s: 0, na: 1}; } await sleep(500); }
+  for (let k = 0; k < 4; k++) { const d = await safeGet(`games/${PL.pin}/results/${qi}`).catch(() => null); if (d && d.gid === s.gid) { PL.resQi = qi; PL.resN = d.n; return PL.res = d.r[PL.pid] || {c: 0, p: 0, t: 0, k: d.n, s: 0, na: 1}; } await sleep(500); }
   return null;
 }
-async function onState(s) {
+async function onState(s, polled) {
   if (!PL) return;
   if (!s || s.gid !== PL.gid) return leave('This game has ended. Thanks for playing!');
+  if (PL.s && s.ts < PL.s.ts) return; // never step back to an older update
+  if (!polled) PL.lastSnap = Date.now();
+  if (s.ts) { const off = Date.now() - s.ts; if (off < PL.off) { PL.off = off; sessionStorage.setItem('lbl_off_' + PL.gid, off); } }
   if (s.kicked?.includes(PL.pid)) return leave('You were removed from this game.');
   const key = s.gid + ':' + s.qi, shown = key + s.phase; if (PL.shown === shown) return; PL.shown = shown; PL.s = s;
+  if (polled) PL.flakyUntil = Date.now() + 90000; // the live connection missed this update: check more often for a while
   if (s.phase === 'lobby') return view(pFrame(big('✅', "You're in!", 'See your name on the screen? Get ready…')));
   if (s.phase === 'question') {
     if (s.q.type === 'slide') return view(pFrame(big('👀', 'Look at the screen')));
-    if (localStorage.getItem('lbl_a_' + key)) return view(pFrame(big('⏳', 'Answer sent', 'Waiting for everyone else…')));
     let t0 = +localStorage.getItem('lbl_t_' + key); if (!t0) { t0 = Date.now(); localStorage.setItem('lbl_t_' + key, t0); }
+    const T = s.q.time * 1000, tEnd = PL.tEnd = s.qs ? s.qs + PL.off + T : t0 + T; // end time on this phone's clock, in step with the teacher's timer
+    if (localStorage.getItem('lbl_a_' + key)) return view(pFrame(big('⏳', 'Answer sent', 'Waiting for everyone else…')));
+    if (tEnd <= Date.now()) return view(pFrame(big('⏰', "Time's up")));
     PL.t0 = t0; PL.key = key; PL.pick = []; renderQ(s.q);
-    if (s.q.img) DB.get(`games/${PL.pin}/media/${s.qi}`).then(d => { const el = $('#pimg'); if (d && el && PL.shown === shown) el.innerHTML = `<img class="pimg" src="${esc(d.data)}" alt="">`; }).catch(() => {});
-    const T = s.q.time * 1000;
-    ticker = setInterval(() => { const left = T - (Date.now() - t0), b = $('.pbar i'); if (b) b.style.width = Math.max(0, left / T * 100) + '%';
+    if (s.q.img) safeGet(`games/${PL.pin}/media/${s.qi}`).then(d => { const el = $('#pimg'); if (d && el && PL.shown === shown) el.innerHTML = `<img class="pimg" src="${esc(d.data)}" alt="">`; }).catch(() => {});
+    ticker = setInterval(() => { const left = tEnd - Date.now(), b = $('.pbar i'); if (b) b.style.width = Math.max(0, left / T * 100) + '%';
       if (left <= 0 && PL.shown === shown) { view(pFrame(big('⏰', "Time's up"))); } }, 200);
     return;
   }
@@ -651,10 +693,18 @@ async function onState(s) {
   }
   if (s.phase === 'scores' || s.phase === 'end') {
     const r = await getRes(s, s.ls); if (PL.shown !== shown) return;
-    if (s.phase === 'scores') return view(pFrame(big('🏅', r ? `You're ${ord(r.k)}` : 'Scoreboard', r ? `${r.t} points` : '')));
-    sessionStorage.removeItem('lbl_s');
-    return view(pFrame(big(r && r.k <= 3 ? '🏆' : '🎉', r ? `You finished ${ord(r.k)}` : 'Quiz finished', r ? `${r.t} points · out of ${PL.resN} players` : 'Thanks for playing!')));
+    if (s.phase === 'end') sessionStorage.removeItem('lbl_s');
+    return view(pFrame(boardHTML(s, r)));
   }
+}
+function boardHTML(s, r) {
+  const top = s.top || [], end = s.phase === 'end', me = PL.pid, inTop = top.some(x => x.pid === me);
+  const row = (x, k, mine) => `<div class="${mine ? 'me' : ''}"><span>${k}. ${esc(x.name)}${mine ? ' ✨ you' : ''}</span><span>${x.total}</span></div>`;
+  const pod = k => top[k] ? `<div class="p${k + 1} ${top[k].pid === me ? 'me' : ''}"><span style="font-size:1.8rem">${['🥇', '🥈', '🥉'][k]}</span>${esc(top[k].name)}<span style="font-weight:400">${top[k].total}</span></div>` : '';
+  const head = end ? `<h1 class="center" style="margin:.3em 0 0">${r ? (r.k <= 3 ? '🏆' : '🎉') + ' You finished ' + ord(r.k) : '🎉 Quiz finished'}</h1><div class="center muted">${r ? `${r.t} points · out of ${PL.resN} players` : 'Thanks for playing!'}</div>`
+    : `<h1 class="center" style="margin:.3em 0 0">Scoreboard</h1><div class="center muted">${r ? `You're ${ord(r.k)} of ${PL.resN}` : ''}</div>`;
+  return `<div style="flex:1">${head}${end ? `<div class="podium">${pod(1)}${pod(0)}${pod(2)}</div>` : ''}
+    <div class="lb">${top.slice(end ? 3 : 0, end ? 10 : 5).map((x, i) => row(x, i + 1 + (end ? 3 : 0), x.pid === me)).join('')}${r && !inTop ? `<div class="gap">⋮</div>${row({name: PL.name, total: r.t}, r.k, true)}` : ''}</div></div>`;
 }
 const ord = n => { const t = ['th', 'st', 'nd', 'rd'], v = n % 100; return n + (t[(v - 20) % 10] || t[v] || t[0]); };
 function qBody(q) {
@@ -683,7 +733,8 @@ A.pSubmit = () => { const q = PL.s.q;
 async function send(v) {
   const s = PL.s, key = PL.key, ms = Date.now() - PL.t0; clearInterval(ticker);
   localStorage.setItem('lbl_a_' + key, '1'); view(pFrame(big('⏳', 'Answer sent', 'Waiting for everyone else…')));
-  try { await DB.set(`games/${PL.pin}/answers/${s.qi}_${PL.pid}`, {q: s.qi, p: PL.pid, gid: s.gid, v, ms}); }
+  const path = `games/${PL.pin}/answers/${s.qi}_${PL.pid}`, doc = {q: s.qi, p: PL.pid, gid: s.gid, v, ms}; let done = false;
+  try { await Promise.any([DB.set(path, doc).then(() => { done = true; }), sleep(2500).then(() => done ? null : DB.rcreate(path, doc))]); }
   catch (e) { localStorage.removeItem('lbl_a_' + key); toast('Could not send your answer — check your connection.', 5000); }
 }
 
