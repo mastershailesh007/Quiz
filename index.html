@@ -82,7 +82,20 @@ h1,h2,h3{margin:.2em 0 .5em;line-height:1.2}
 .lb div{display:flex;justify-content:space-between;background:var(--panel);border-radius:12px;padding:.6em 1em;margin-bottom:.5em;font-size:1.5rem;font-weight:700}
 .podium{display:flex;justify-content:center;align-items:flex-end;gap:1em;margin:1em 0}
 .podium>div{background:var(--panel2);border-radius:14px 14px 0 0;padding:1em;min-width:9em;text-align:center;font-weight:800}
-.podium>.p1{height:15em;background:#b8860b}.podium>.p2{height:11em;background:#6d7a8c}.podium>.p3{height:8.5em;background:#8a5a3a}.podium span{display:block}
+.podium>.p1{height:15em;background:linear-gradient(#ffd54a,#b8860b);color:#1b1300;box-shadow:0 0 40px #ffd54a88}
+.podium .wait{opacity:0;transform:translateY(60px) scale(.9)}
+.podium .rise{animation:rise .8s cubic-bezier(.2,1.5,.4,1) both}
+@keyframes rise{from{opacity:0;transform:translateY(120px) scale(.8)}to{opacity:1;transform:none}}
+.party-title{font-size:clamp(2rem,5vw,4.2rem);font-weight:900;text-align:center;margin:.2em 0 0;background:linear-gradient(90deg,#ff5e5e,#ffd54a,#4ade80,#38bdf8,#c084fc,#ff5e5e);background-size:300% 100%;-webkit-background-clip:text;background-clip:text;color:transparent;animation:shine 4s linear infinite}
+@keyframes shine{to{background-position:300% 0}}
+.popper{position:fixed;bottom:2vh;font-size:clamp(3rem,7vw,6rem);z-index:61;pointer-events:none;transition:transform .15s}
+.popper.l{left:2vw;transform:scaleX(-1)}.popper.r{right:2vw}
+.popper.bang{animation:bang .45s ease-out}
+.popper.l.bang{animation-name:bangl}
+@keyframes bang{0%{transform:scale(1)}30%{transform:scale(1.45) rotate(-12deg)}100%{transform:scale(1)}}
+@keyframes bangl{0%{transform:scaleX(-1)}30%{transform:scaleX(-1.45) scaleY(1.45) rotate(12deg)}100%{transform:scaleX(-1)}}
+#fx{position:fixed;inset:0;width:100%;height:100%;pointer-events:none;z-index:60}
+.winner-name{font-size:1.25em}.podium>.p2{height:11em;background:#6d7a8c}.podium>.p3{height:8.5em;background:#8a5a3a}.podium span{display:block}
 .cloud{display:flex;flex-wrap:wrap;gap:.3em 1em;justify-content:center;align-items:center;padding:1em}
 .resp{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:.6em}
 .resp div{background:var(--panel);border-radius:10px;padding:.6em .8em}
@@ -146,7 +159,57 @@ function math(el) {
   } catch (e) {}
 }
 let ticker = null;
-function view(html) { clearInterval(ticker); ticker = null; app.innerHTML = html; math(app); window.scrollTo(0, 0); }
+// ---- Celebration effects: confetti, party poppers and a short fanfare (no downloads needed) ----
+const FX = (() => {
+  let cv, ctx, parts = [], raf = 0, ac;
+  const COL = ['#ff5e5e', '#ffd54a', '#4ade80', '#38bdf8', '#c084fc', '#fb923c', '#ffffff'];
+  const sound = () => localStorage.getItem('lbl_snd') !== 'off';
+  function canvas() {
+    if (cv && document.body.contains(cv)) return;
+    cv = document.createElement('canvas'); cv.id = 'fx'; document.body.append(cv); ctx = cv.getContext('2d'); size();
+  }
+  function size() { if (!cv) return; const d = devicePixelRatio || 1; cv.width = innerWidth * d; cv.height = innerHeight * d; ctx.setTransform(d, 0, 0, d, 0, 0); }
+  addEventListener('resize', size);
+  function loop() {
+    ctx.clearRect(0, 0, innerWidth, innerHeight);
+    parts = parts.filter(p => p.y < innerHeight + 40 && p.life-- > 0);
+    for (const p of parts) {
+      p.vx *= .985; p.vy = p.vy * .985 + p.g; p.x += p.vx; p.y += p.vy; p.r += p.vr;
+      ctx.save(); ctx.translate(p.x, p.y); ctx.rotate(p.r); ctx.fillStyle = p.c;
+      if (p.round) { ctx.beginPath(); ctx.arc(0, 0, p.w / 2, 0, 7); ctx.fill(); } else ctx.fillRect(-p.w / 2, -p.h / 2, p.w, p.h * Math.abs(Math.cos(p.r * 2)) + 1);
+      ctx.restore();
+    }
+    if (parts.length) raf = requestAnimationFrame(loop); else { raf = 0; cv?.remove(); cv = null; }
+  }
+  function add(n, make) { if (matchMedia('(prefers-reduced-motion: reduce)').matches) n = Math.round(n / 4); canvas(); for (let i = 0; i < n; i++) parts.push(make(i)); if (!raf) raf = requestAnimationFrame(loop); }
+  const piece = (x, y, ang, sp) => ({x, y, vx: Math.cos(ang) * sp, vy: Math.sin(ang) * sp, g: .32, w: 7 + Math.random() * 7, h: 10 + Math.random() * 8, r: Math.random() * 6, vr: (Math.random() - .5) * .4, c: COL[Math.random() * COL.length | 0], round: Math.random() < .25, life: 420});
+  function burst(x, y, dir, n = 120, power = 1) { // dir: angle in degrees (-90 = straight up)
+    add(n, () => piece(x, y, (dir + (Math.random() - .5) * 50) * Math.PI / 180, (9 + Math.random() * 13) * power));
+  }
+  function rain(n = 200) { add(n, () => ({...piece(Math.random() * innerWidth, -20 - Math.random() * innerHeight * .6, Math.PI / 2, 2 + Math.random() * 3), g: .06, life: 700})); }
+  function poppers(n = 110) {
+    const w = innerWidth, h = innerHeight, big = Math.min(1.25, Math.max(.7, w / 1400));
+    burst(w * .04, h * .94, -62, n, big); burst(w * .96, h * .94, -118, n, big);
+    document.querySelectorAll('.popper').forEach(e => { e.classList.remove('bang'); void e.offsetWidth; e.classList.add('bang'); });
+    pop();
+  }
+  function audio() { if (!sound()) return null; try { ac = ac || new (window.AudioContext || window.webkitAudioContext)(); if (ac.state === 'suspended') ac.resume(); return ac; } catch (e) { return null; } }
+  function tone(f, t0, d, type = 'triangle', vol = .18) {
+    const a = audio(); if (!a) return; const o = a.createOscillator(), g = a.createGain(), t = a.currentTime + t0;
+    o.type = type; o.frequency.setValueAtTime(f, t); g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(vol, t + .02); g.gain.exponentialRampToValueAtTime(.001, t + d);
+    o.connect(g).connect(a.destination); o.start(t); o.stop(t + d + .05);
+  }
+  function pop() { // short "pop" made from filtered noise
+    const a = audio(); if (!a) return; const len = a.sampleRate * .18, b = a.createBuffer(1, len, a.sampleRate), d = b.getChannelData(0);
+    for (let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / len, 4);
+    const src = a.createBufferSource(), f = a.createBiquadFilter(), g = a.createGain(); f.type = 'bandpass'; f.frequency.value = 1800; g.gain.value = .9;
+    src.buffer = b; src.connect(f).connect(g).connect(a.destination); src.start();
+  }
+  function fanfare() { [[523, 0, .18], [659, .16, .18], [784, .32, .18], [1047, .5, .9]].forEach(([f, t, d]) => { tone(f, t, d); tone(f / 2, t, d, 'sine', .1); }); }
+  function drum() { for (let i = 0; i < 10; i++) tone(110 + i * 6, i * .09, .08, 'square', .05); }
+  return {burst, rain, poppers, fanfare, drum, pop, sound, toggle() { localStorage.setItem('lbl_snd', sound() ? 'off' : 'on'); return sound(); }, stop() { parts = []; } };
+})();
+function view(html) { clearInterval(ticker); ticker = null; document.querySelectorAll('.popper').forEach(e => e.remove()); app.innerHTML = html; math(app); window.scrollTo(0, 0); }
 let toastT;
 function toast(m, ms = 3500) { const t = $('#toast'); t.textContent = m; t.style.display = 'block'; clearTimeout(toastT); toastT = setTimeout(() => t.style.display = 'none', ms); }
 
@@ -506,7 +569,7 @@ async function hostStart(quiz, media) {
   view('<div class="wrap center muted">Creating game…</div>');
   let pin; for (let i = 0; i < 20; i++) { pin = String(Math.floor(100000 + Math.random() * 900000)); if (!(await DB.get('games/' + pin))) break; }
   G = {pin, gid: rid(10), quiz, media, qi: -1, phase: 'lobby', players: {}, totals: {}, streaks: {}, hist: [], kicked: [], answers: {}, dev: true, ls: -1};
-  await push(); watchPlayers(); lobby();
+  await push(); watchPlayers(); lobby(); preMedia(0);
 }
 A.resume = async () => {
   const s = JSON.parse(localStorage.getItem('lbl_host')), quiz = clean(QZ.find(q => q.id === s.quizId));
@@ -552,11 +615,13 @@ async function startQuestion(i, resume) {
   const P = G.P = resume ? G.P : prep(G.quiz.questions[i]); G.qi = i; G.phase = 'question'; G.answers = {}; G.ending = false;
   const m = P.media, pub = {type: P.type, time: P.time, mult: P.mult, dev: G.dev, text: G.dev ? P.text : '', opts: P.opts ? (G.dev ? P.opts : P.opts.map(() => '')) : null, items: P.items || null,
     sl: P.sl ? {min: P.sl.min, max: P.sl.max, step: P.sl.step, unit: P.sl.unit} : null, img: !!(G.dev && m?.kind === 'img' && G.media[m.mid]), imgUrl: G.dev && m?.kind === 'imgurl' ? m.url : ''};
-  if (pub.img) await DB.set(`games/${G.pin}/media/${i}`, {gid: G.gid, data: G.media[m.mid]}).catch(e => { console.warn(e); pub.img = false; });
-  if (!resume) G.qs = Date.now();
-  await push({q: pub, qs: G.qs});
   G.unA?.(); G.unA = null;
-  view(`<div class="stage">${stageHTML(P, G.media, head())}</div>`);
+  view(`<div class="stage">${stageHTML(P, G.media, head())}</div>`); // the projector changes straight away
+  if (pub.img) await (G.pre?.[i] || upMedia(i, m.mid)).catch(e => { console.warn(e); pub.img = false; });
+  if (!resume) G.qs = Date.now(); // the clock starts once phones can see the question
+  await push({q: pub, qs: G.qs});
+  if (G.qi !== i || G.phase !== 'question') return;
+  preMedia(i + 1); // upload the next picture while this question runs
   if (P.type === 'slide') return;
   G.endsAt = resume ? Math.max(G.endsAt || 0, Date.now() + 5000) : G.qs + P.time * 1000; saveHost();
   ticker = setInterval(() => { const left = Math.ceil((G.endsAt - Date.now()) / 1000); const t = $('#tm'); if (t) t.textContent = Math.max(0, left); if (left <= 0) endQuestion(); }, 200);
@@ -566,11 +631,16 @@ async function startQuestion(i, resume) {
     updCount(); if (active().length && active().every(p => p in G.answers)) endQuestion();
   });
 }
+function upMedia(i, mid) { return DB.set(`games/${G.pin}/media/${i}`, {gid: G.gid, data: G.media[mid]}); }
+function preMedia(i) {
+  const q = G.quiz.questions[i], m = q?.media; if (!G.dev || m?.kind !== 'img' || !G.media[m.mid]) return;
+  G.pre = G.pre || {}; if (!G.pre[i]) { G.pre[i] = upMedia(i, m.mid); G.pre[i].catch(() => { delete G.pre[i]; }); }
+}
 function updCount() { const a = $('#ac'); if (a && G.phase === 'question') a.textContent = Object.keys(G.answers).length; }
 A.endQ = () => endQuestion();
 async function endQuestion() {
   if (G.ending || G.phase !== 'question') return; G.ending = true; clearInterval(ticker);
-  await sleep(500); // let last-moment answers arrive
+  await sleep(400); // let last-moment answers arrive
   G.unA?.(); G.unA = null;
   const P = G.P, i = G.qi, ans = G.answers, scored = TYPES[P.type].scored, T = P.time * 1000, h = {};
   if (scored) {
@@ -579,12 +649,12 @@ async function endQuestion() {
       G.totals[p] = (G.totals[p] || 0) + pts; G.streaks[p] = f === 1 ? (G.streaks[p] || 0) + 1 : 0;
       h[p] = {c: f === 1 ? 1 : f > 0 ? 2 : 0, p: pts, na: a ? 0 : 1};
     }
-    const r = {}; ranking().forEach((x, k) => r[x.pid] = {...h[x.pid], t: x.total, k: k + 1, s: G.streaks[x.pid] || 0});
-    await DB.set(`games/${G.pin}/results/${i}`, {gid: G.gid, n: active().length, r}); G.ls = i;
+    var res = {}; ranking().forEach((x, k) => res[x.pid] = {...h[x.pid], t: x.total, k: k + 1, s: G.streaks[x.pid] || 0}); G.ls = i;
   }
   G.hist[i] = h; G.phase = 'reveal';
   const ansText = P.opts && P.type !== 'poll' ? P.correct.map(c => L[c] + ': ' + P.opts[c]).join('  ·  ') : P.type === 'type' ? P.accept[0] : P.type === 'slider' ? `${P.sl.correct} ${P.sl.unit}` : P.type === 'puzzle' ? P.orig.join(' → ') : '';
-  await push({q: G.state.q, rv: {ans: ansText}});
+  const save = (async () => { if (res) await DB.set(`games/${G.pin}/results/${i}`, {gid: G.gid, n: active().length, r: res}); await push({q: G.state.q, rv: {ans: ansText}}); })().catch(e => console.warn(e));
+  preMedia(i + 1);
   const vals = Object.values(ans), nOk = Object.values(h).filter(x => x.c === 1).length; let body = '';
   const freq = () => { const m = new Map(); vals.forEach(a => { const k = norm(a.v); if (!k) return; if (!m.has(k)) m.set(k, {t: String(a.v).trim(), n: 0}); m.get(k).n++; }); return [...m.values()].sort((a, b) => b.n - a.n); };
   if (P.opts) { const c = P.opts.map(() => 0); vals.forEach(a => [].concat(a.v).forEach(j => { if (c[j] !== undefined) c[j]++; })); body = tiles(P, c); }
@@ -595,25 +665,41 @@ async function endQuestion() {
   else if (P.type === 'open') body = `<div class="resp">${vals.map(a => `<div>${rich(String(a.v))}</div>`).join('') || '<span class="muted">No answers</span>'}</div>`;
   view(`<div class="stage">${head(`<button class="primary" style="font-size:1.2rem" data-act="next">Next ▶</button>`)}<div class="qtext">${rich(P.text)}</div>
     <p class="center muted" style="margin:0;font-size:1.2rem">${vals.length} of ${active().length} answered${scored ? ` · <b style="color:var(--ink)">${nOk} correct</b>` : ''}</p><div style="flex:1;overflow:auto">${body}</div></div>`);
+  await save;
 }
 A.next = () => {
+  if (G.nav) return; G.nav = true; setTimeout(() => { G.nav = false; }, 800);
   const last = G.qi + 1 >= G.quiz.questions.length;
   if (G.phase === 'reveal' && G.P.mult > 0 && !last) return showScores();
   if (last) return endGame();
   startQuestion(G.qi + 1);
 };
 async function showScores() {
-  G.phase = 'scores'; if (!G.P) G.P = prep(G.quiz.questions[Math.max(0, G.qi)]); await push({top: ranking().slice(0, 5).map(x => ({pid: x.pid, name: x.name, total: x.total}))});
+  G.phase = 'scores'; if (!G.P) G.P = prep(G.quiz.questions[Math.max(0, G.qi)]);
   view(`<div class="stage">${head(`<button class="primary" style="font-size:1.2rem" data-act="next">Next ▶</button>`)}<h1 class="center">Scoreboard</h1><div class="lb">${ranking().slice(0, 5).map((x, k) => `<div><span>${k + 1}. ${esc(x.name)}${G.streaks[x.pid] >= 3 ? ' 🔥' : ''}</span><span>${x.total}</span></div>`).join('')}</div></div>`);
+  await push({top: ranking().slice(0, 5).map(x => ({pid: x.pid, name: x.name, total: x.total}))});
 }
 async function endGame() {
-  G.phase = 'end'; const R = ranking(); await push({top: R.slice(0, 10).map(x => ({pid: x.pid, name: x.name, total: x.total}))});
-  const pod = k => R[k] ? `<div class="p${k + 1}"><span style="font-size:2.4rem">${['🥇', '🥈', '🥉'][k]}</span>${esc(R[k].name)}<span style="font-weight:400">${R[k].total}</span></div>` : '';
+  G.phase = 'end'; const R = ranking();
+  const pod = k => R[k] ? `<div class="p${k + 1} wait" id="pod${k}"><span style="font-size:2.8rem">${['🥇', '🥈', '🥉'][k]}</span><span class="winner-name">${esc(R[k].name)}</span><span style="font-weight:400">${R[k].total}</span></div>` : '';
   const nQ = G.quiz.questions.filter(q => TYPES[q.type].scored).length;
-  view(`<div class="stage"><div class="top"><div class="logo" style="font-size:1.3rem">${esc(G.quiz.title || 'Quiz')} — final results</div><div class="row"><button data-act="csv">⬇ Download results (CSV)</button><button data-act="mbcsv" title="One row per student, A–Z: correct answers, out of, percentage – ready to copy into the markbook">⬇ Markbook (by name)</button><button class="primary" data-act="close">Close game</button></div></div>
+  view(`<div class="stage"><div class="top"><div class="logo" style="font-size:1.3rem">${esc(G.quiz.title || 'Quiz')} — final results</div><div class="row"><button data-act="sndToggle" title="Sound on/off">${FX.sound() ? '🔊' : '🔇'}</button><button data-act="party" title="Celebrate again">🎉 Again</button><button data-act="csv">⬇ Download results (CSV)</button><button data-act="mbcsv" title="One row per student, A–Z: correct answers, out of, percentage – ready to copy into the markbook">⬇ Markbook (by name)</button><button class="primary" data-act="close">Close game</button></div></div>
     <div class="podium">${pod(1)}${pod(0)}${pod(2)}</div>
     <div class="card" style="max-width:800px;margin:0 auto;width:100%"><table><tr><th>#</th><th>Name</th><th>Score</th><th>Correct</th></tr>${R.map((x, k) => `<tr><td>${k + 1}</td><td>${esc(x.name)}</td><td>${x.total}</td><td>${G.hist.filter(h => h?.[x.pid]?.c === 1).length} / ${nQ}</td></tr>`).join('')}</table></div></div>`);
+  $('.stage .top').insertAdjacentHTML('afterend', `<div class="party-title">🎉 Congratulations! 🎉</div>`);
+  document.body.insertAdjacentHTML('beforeend', `<div class="popper l">🎉</div><div class="popper r">🎉</div>`);
+  celebrate(R.length);
+  await push({top: R.slice(0, 10).map(x => ({pid: x.pid, name: x.name, total: x.total}))});
 }
+function celebrate(n) { // 3rd, then 2nd, then the winner with a fanfare
+  const show = k => { const e = $('#pod' + k); if (e) { e.classList.remove('wait'); e.classList.add('rise'); } };
+  const steps = [[600, () => { FX.drum(); }], [1300, () => { show(2); if (n > 2) FX.poppers(60); }], [2600, () => { show(1); if (n > 1) FX.poppers(80); }],
+    [3600, () => { FX.drum(); }], [4500, () => { show(0); FX.poppers(160); FX.fanfare(); const e = $('#pod0'); if (e) { const b = e.getBoundingClientRect(); FX.burst(b.left + b.width / 2, b.top + 20, -90, 140, .9); } }],
+    [5600, () => FX.rain(260)], [7500, () => FX.poppers(90)]];
+  G.party?.forEach(clearTimeout); G.party = steps.map(([t, f]) => setTimeout(() => { if (G?.phase === 'end') f(); }, t));
+}
+A.sndToggle = el => { const on = FX.toggle(); el.textContent = on ? '🔊' : '🔇'; };
+A.party = () => { [0, 1, 2].forEach(k => { const e = $('#pod' + k); if (e) { e.classList.remove('rise'); e.classList.add('wait'); } }); celebrate(ranking().length); };
 A.csv = () => { const qs = G.quiz.questions, cell = s => '"' + String(s).replace(/"/g, '""') + '"';
   const rows = [['Rank', 'Name', 'Score', ...qs.map((q, i) => `Q${i + 1} (${TYPES[q.type].n})`)].map(cell).join(',')];
   ranking().forEach((x, k) => rows.push([k + 1, x.name, x.total, ...qs.map((q, i) => { const h = G.hist[i]?.[x.pid]; return !TYPES[q.type].scored ? '' : !h || h.na ? 'no answer' : h.c === 1 ? 'correct (' + h.p + ')' : h.c === 2 ? 'partial (' + h.p + ')' : 'wrong'; })].map(cell).join(',')));
@@ -716,7 +802,10 @@ async function onState(s, polled) {
   if (s.phase === 'scores' || s.phase === 'end') {
     const r = await getRes(s, s.ls); if (PL.shown !== shown) return;
     if (s.phase === 'end') sessionStorage.removeItem('lbl_s');
-    return view(pFrame(boardHTML(s, r)));
+    view(pFrame(boardHTML(s, r)));
+    if (s.phase === 'end' && PL.party !== s.gid) { PL.party = s.gid; const w = innerWidth, h = innerHeight;
+      setTimeout(() => { FX.burst(w * .1, h * .95, -65, 70, .7); FX.burst(w * .9, h * .95, -115, 70, .7); if (r && r.k <= 3) { FX.pop(); setTimeout(() => FX.rain(160), 500); } }, 300); }
+    return;
   }
 }
 function boardHTML(s, r) {
