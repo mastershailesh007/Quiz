@@ -64,8 +64,11 @@ h1,h2,h3{margin:.2em 0 .5em;line-height:1.2}
 .chip:hover{border-color:var(--bad);text-decoration:line-through}
 .qtext{font-size:clamp(1.4rem,3.2vw,2.6rem);font-weight:700;text-align:center;background:var(--panel);border-radius:16px;padding:.6em .8em}
 .media{flex:1;display:flex;justify-content:center;align-items:center;min-height:0}
-.media img,.media video{max-width:100%;max-height:42vh;border-radius:12px;background:#fff}
-.media iframe{width:min(100%,74vh);aspect-ratio:16/9;border:0;border-radius:12px}
+.media img,.media video{height:58vh;width:auto;max-width:100%;object-fit:contain;border-radius:12px;background:#fff}
+.media img{cursor:zoom-in}
+.media iframe{width:min(100%,103vh);aspect-ratio:16/9;border:0;border-radius:12px}
+#zoom{position:fixed;inset:0;z-index:90;background:#000e;display:flex;align-items:center;justify-content:center;padding:1vh;cursor:zoom-out}
+#zoom img{width:100%;height:100%;object-fit:contain;background:#fff;border-radius:8px}
 .tm{width:5.2rem;height:5.2rem;border-radius:50%;background:var(--acc);color:#06241f;display:grid;place-items:center;font-size:2rem;font-weight:900;flex:none}
 .cnt{font-size:1.2rem;font-weight:700;text-align:center;min-width:5.2rem}.cnt b{font-size:2rem;display:block}
 .tiles{display:grid;grid-template-columns:1fr 1fr;gap:.7em}
@@ -94,7 +97,7 @@ table{border-collapse:collapse;width:100%}td,th{padding:.4em .6em;border-bottom:
 .big .em{font-size:4rem}.big h1{font-size:2rem}
 .big.ok{background:var(--ok)}.big.no{background:var(--bad)}.big.part{background:var(--warn);color:#201500}
 .pq{background:var(--panel);border-radius:12px;padding:.7em .9em;font-weight:600}
-.pimg{max-width:100%;max-height:32vh;border-radius:10px;display:block;margin:0 auto;background:#fff}
+.pimg{max-width:100%;max-height:40vh;border-radius:10px;display:block;margin:0 auto;background:#fff;cursor:zoom-in}
 .pz{display:flex;align-items:center;gap:.6em;background:var(--panel2);border:1px solid var(--line);border-radius:12px;padding:.8em;margin-bottom:.5em;font-size:1.1rem;width:100%;text-align:left}
 .pz .o{width:1.9em;height:1.9em;border-radius:50%;background:#0005;display:grid;place-items:center;font-weight:800;flex:none}
 .pz.sel{border-color:var(--acc)}.pz.sel .o{background:var(--acc);color:#06241f}
@@ -105,7 +108,7 @@ table{border-collapse:collapse;width:100%}td,th{padding:.4em .6em;border-bottom:
 .pvlabel{font-size:.8em;color:var(--mute);text-transform:uppercase;letter-spacing:.05em;margin-bottom:.4em}
 #pvfit{border:1px solid var(--line);border-radius:12px;overflow:hidden;background:var(--bg)}
 #pvfit .stage{width:1280px;height:720px;min-height:0;transform-origin:0 0}
-#pvfit .media img,#pvfit .media video{max-height:300px}
+#pvfit .media img,#pvfit .media video{height:400px}
 .phone{width:340px;height:640px;border:8px solid #000;border-radius:28px;overflow:auto;background:var(--bg)}
 .phone .play{min-height:100%}
 .play .lb div{font-size:1.1rem;padding:.55em .8em}
@@ -262,11 +265,13 @@ function mediaHTML(m, store) {
 async function imgData(file) {
   const src = URL.createObjectURL(file);
   const im = await new Promise((ok, no) => { const i = new Image(); i.onload = () => ok(i); i.onerror = () => no(new Error('Could not read that image')); i.src = src; });
-  const w = im.naturalWidth || 800, h = im.naturalHeight || 600; let s = Math.min(1, 1400 / Math.max(w, h)), out;
-  for (let k = 0; k < 7; k++) {
+  // Diagrams stay sharp: try a lossless PNG first (up to 2000 px), then a high-quality JPEG, shrinking only if still too big for the database.
+  const w = im.naturalWidth || 800, h = im.naturalHeight || 600; let s = Math.min(1, 2000 / Math.max(w, h)), out;
+  for (let k = 0; k < 8; k++) {
     const c = document.createElement('canvas'); c.width = Math.round(w * s); c.height = Math.round(h * s);
-    const x = c.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height); x.drawImage(im, 0, 0, c.width, c.height);
-    out = c.toDataURL('image/jpeg', .82); if (out.length < 650000) break; s *= .75;
+    const x = c.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height); x.imageSmoothingQuality = 'high'; x.drawImage(im, 0, 0, c.width, c.height);
+    out = c.toDataURL('image/png'); if (out.length < 650000) break;
+    out = c.toDataURL('image/jpeg', .92); if (out.length < 650000) break; s *= .8;
   }
   URL.revokeObjectURL(src); return out;
 }
@@ -351,7 +356,7 @@ function openEditor(quiz, media) { E = {quiz, media, sel: 0, t: null}; edRender(
 const curQ = () => E.quiz.questions[E.sel];
 function edRender() {
   const q = curQ();
-  view(`<header class="bar"><button data-act="edBack">← Quizzes</button><input class="title" data-in="edTitle" value="${esc(E.quiz.title)}" placeholder="Quiz title"><span id="saveState" class="muted">Saved</span><button data-act="edPreview">👁 Preview</button><button class="primary" data-act="edHost">▶ Host live</button></header>
+  view(`<header class="bar"><button data-act="edBack">← Quizzes</button><input class="title" data-in="edTitle" value="${esc(E.quiz.title)}" placeholder="Quiz title"><span id="saveState" class="muted">Saved</span><select data-in="allTime" title="Change the time limit of every question at once"><option value="">⏱ All times…</option><option value="-1">All one step shorter</option><option value="1">All one step longer</option>${[10, 20, 30, 45, 60, 90, 120].map(t => `<option value="=${t}">Set all to ${t < 60 ? t + ' s' : t / 60 + ' min'}</option>`).join('')}</select><button data-act="edPreview">👁 Preview</button><button class="primary" data-act="edHost">▶ Host live</button></header>
   <div class="edBody"><aside>${E.quiz.questions.map((x, i) => `<div class="qitem ${i === E.sel ? 'on' : ''}" data-act="edSel" data-i="${i}"><b>${i + 1}</b><span class="qt">${TYPES[x.type].n}</span>${validate(x) ? `<span class="bad" title="${esc(validate(x))}">!</span>` : '<span></span>'}<span class="qx" id="qx${i}">${esc(x.text.slice(0, 70)) || '<i class="muted">No text yet</i>'}</span></div>`).join('')}
     <div class="row" style="margin-top:.8em"><select id="addType" class="grow">${Object.entries(TYPES).map(([k, t]) => `<option value="${k}">${t.n}</option>`).join('')}</select><button class="primary" data-act="edAdd">+ Add</button></div></aside>
   <main>${q ? edQuestion(q) : '<div class="card center muted">Add a question to get started.</div>'}</main></div>`);
@@ -392,6 +397,12 @@ I.edTitle = el => { E.quiz.title = el.value; edDirty(); };
 I.qText = el => { curQ().text = el.value; const x = $('#qx' + E.sel); if (x) x.textContent = el.value.slice(0, 70); const pv = $('#qprev'); pv.style.display = /\$|\\\(/.test(el.value) ? '' : 'none'; pv.innerHTML = rich(el.value); math(pv); edDirty(); };
 I.qType = el => { const q = curQ(); q.type = el.value; if (!TYPES[q.type].scored) q.mult = 1; if (q.type === 'quiz') { let seen = false; q.options.forEach(o => { if (o.c && seen) o.c = false; if (o.c) seen = true; }); } edDirty(true); };
 I.qNum = el => { curQ()[el.dataset.k] = +el.value; edDirty(); };
+I.allTime = el => { const v = el.value; if (!v) return;
+  E.quiz.questions.forEach(q => { if (q.type === 'slide') return;
+    if (v[0] === '=') { q.time = +v.slice(1); return; }
+    let i = TIMES.indexOf(+q.time); if (i < 0) i = Math.max(0, TIMES.findIndex(t => t >= +q.time));
+    q.time = TIMES[Math.min(TIMES.length - 1, Math.max(0, i + +v))]; });
+  edDirty(true); toast('Time limits changed for every question. You can still change any single question.'); };
 I.optT = el => { curQ().options[+el.dataset.i].t = el.value; edDirty(); };
 I.optC = el => { const q = curQ(), i = +el.dataset.i; if (q.type === 'quiz' && el.checked) q.options.forEach(o => o.c = false); q.options[i].c = el.checked; edDirty(true); };
 I.accT = el => { curQ().accept[+el.dataset.i] = el.value; edDirty(); };
@@ -439,7 +450,13 @@ A.edPreview = () => {
 function pvFit() { const box = $('#pvfit'); if (!box) return; const k = box.clientWidth / 1280; $('.stage', box).style.transform = `scale(${k})`; box.style.height = 720 * k + 'px'; }
 A.pvClose = () => $('#pv')?.remove();
 addEventListener('resize', pvFit);
-addEventListener('keydown', e => { if (e.key === 'Escape') A.pvClose(); });
+addEventListener('keydown', e => { if (e.key === 'Escape') { A.pvClose(); $('#zoom')?.remove(); } });
+// Click / tap a question image to see it full screen; click or tap again to close.
+document.addEventListener('click', e => {
+  const z = $('#zoom'); if (z) { z.remove(); return; }
+  const im = e.target.closest?.('.media img, img.pimg'); if (!im || im.closest('#pv')) return;
+  const d = document.createElement('div'); d.id = 'zoom'; const big = new Image(); big.src = im.src; big.alt = ''; d.append(big); document.body.append(d);
+});
 A.edBack = async () => { A.pvClose(); await edSave(); dash(); };
 A.edHost = async () => { A.pvClose(); await edSave(); const {quiz, media} = E; if (canHost(quiz)) { E = null; hostStart(quiz, media); } else edRender(); };
 function canHost(quiz) {
@@ -593,7 +610,7 @@ async function endGame() {
   G.phase = 'end'; const R = ranking(); await push({top: R.slice(0, 10).map(x => ({pid: x.pid, name: x.name, total: x.total}))});
   const pod = k => R[k] ? `<div class="p${k + 1}"><span style="font-size:2.4rem">${['🥇', '🥈', '🥉'][k]}</span>${esc(R[k].name)}<span style="font-weight:400">${R[k].total}</span></div>` : '';
   const nQ = G.quiz.questions.filter(q => TYPES[q.type].scored).length;
-  view(`<div class="stage"><div class="top"><div class="logo" style="font-size:1.3rem">${esc(G.quiz.title || 'Quiz')} — final results</div><div class="row"><button data-act="csv">⬇ Download results (CSV)</button><button class="primary" data-act="close">Close game</button></div></div>
+  view(`<div class="stage"><div class="top"><div class="logo" style="font-size:1.3rem">${esc(G.quiz.title || 'Quiz')} — final results</div><div class="row"><button data-act="csv">⬇ Download results (CSV)</button><button data-act="mbcsv" title="One row per student, A–Z: correct answers, out of, percentage – ready to copy into the markbook">⬇ Markbook (by name)</button><button class="primary" data-act="close">Close game</button></div></div>
     <div class="podium">${pod(1)}${pod(0)}${pod(2)}</div>
     <div class="card" style="max-width:800px;margin:0 auto;width:100%"><table><tr><th>#</th><th>Name</th><th>Score</th><th>Correct</th></tr>${R.map((x, k) => `<tr><td>${k + 1}</td><td>${esc(x.name)}</td><td>${x.total}</td><td>${G.hist.filter(h => h?.[x.pid]?.c === 1).length} / ${nQ}</td></tr>`).join('')}</table></div></div>`);
 }
@@ -601,6 +618,11 @@ A.csv = () => { const qs = G.quiz.questions, cell = s => '"' + String(s).replace
   const rows = [['Rank', 'Name', 'Score', ...qs.map((q, i) => `Q${i + 1} (${TYPES[q.type].n})`)].map(cell).join(',')];
   ranking().forEach((x, k) => rows.push([k + 1, x.name, x.total, ...qs.map((q, i) => { const h = G.hist[i]?.[x.pid]; return !TYPES[q.type].scored ? '' : !h || h.na ? 'no answer' : h.c === 1 ? 'correct (' + h.p + ')' : h.c === 2 ? 'partial (' + h.p + ')' : 'wrong'; })].map(cell).join(',')));
   download((G.quiz.title || 'quiz').replace(/[^\w -]+/g, '') + ' results.csv', '﻿' + rows.join('\r\n'), 'text/csv'); };
+A.mbcsv = () => { const qs = G.quiz.questions, nQ = qs.filter(q => TYPES[q.type].scored).length, cell = s => '"' + String(s).replace(/"/g, '""') + '"', day = new Date().toLocaleDateString('en-GB');
+  const R = ranking().map(x => ({name: x.name, total: x.total, ok: G.hist.filter(h => h?.[x.pid]?.c === 1).length})).sort((a, b) => a.name.localeCompare(b.name, 'en', {sensitivity: 'base'}));
+  const rows = [['Name', 'Correct', 'Out of', 'Percentage', 'Points', 'Quiz', 'Date'].map(cell).join(',')];
+  R.forEach(x => rows.push([x.name, x.ok, nQ, nQ ? Math.round(100 * x.ok / nQ) + '%' : '', x.total, G.quiz.title || 'Quiz', day].map(cell).join(',')));
+  download((G.quiz.title || 'quiz').replace(/[^\w -]+/g, '') + ' markbook.csv', '\ufeff' + rows.join('\r\n'), 'text/csv'); };
 A.close = () => closeGame();
 async function closeGame() {
   const pin = G.pin; G.unP?.(); G.unA?.(); clearInterval(ticker); view('<div class="wrap center muted">Closing game…</div>');
